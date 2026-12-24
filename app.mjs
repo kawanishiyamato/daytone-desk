@@ -1,17 +1,24 @@
 import {ownerSetup,siteConfig} from "./config.mjs";
 import {DAY,day,clock,midnight,mins,estimate,nextEvent,dueTasks,suggestion,groups,scheduleAllocation,weekly} from "./model.mjs";
 import {demoData,saveDemoTasks} from "./demo.mjs";
+import {native} from "./native.mjs";
 import * as G from "./google.mjs";import {memoPanel,recording,release} from "./memos.mjs";
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const safeLink=(url,label)=>{try{let u=new URL(url);if(u.protocol!=="https:")return "";return '<a href="'+esc(u.href)+'" target="_blank" rel="noopener noreferrer">'+esc(label)+'</a>'}catch{return ""}};
 const paths={calendar:"M4 6h16v14H4z M4 10h16 M8 3v5 M16 3v5",check:"M4 12l5 5L20 6",plus:"M12 4v16 M4 12h16",mic:"M9 6a3 3 0 016 0v6a3 3 0 01-6 0z M5 11v1a7 7 0 0014 0v-1 M12 19v3 M8 22h8",folder:"M3 7V5h7l2 3h9v12H3z"};document.querySelectorAll("[data-icon]").forEach(i=>i.innerHTML='<svg class="icon" aria-hidden="true" viewBox="0 0 24 24"><path d="'+paths[i.dataset.icon]+'"/></svg>');
+const feedPattern=/^https:\/\/script\.google\.com\/macros\/s\/[\w-]{20,}\/exec$/;
+let feed=native?"./api/calendar":localStorage.getItem("desk-feed")||"";
+const savedEvents=()=>{try{return feed?JSON.parse(localStorage.getItem("desk-feed-events")||"[]"):[]}catch{return []}};
 const empty=()=>({events:[],tasks:[],lists:[]});let mode=(localStorage.getItem("desk-mode") || (localStorage.getItem("desk-client")?"google":"local"));
-function localData(){try{return {events:[],tasks:JSON.parse(localStorage.getItem("desk-tasks")||"[]"),lists:[{id:"local",title:"この端末"}]}}catch{return empty()}}
+function localData(){try{return {events:savedEvents(),tasks:JSON.parse(localStorage.getItem("desk-tasks")||"[]"),lists:[{id:"local",title:"この端末"}]}}catch{return empty()}}
+if(feed)mode="local";
 let personalMode=mode;
 const demoPreference=localStorage.getItem("desk-show-demo");
-if(demoPreference==="on" || (demoPreference===null && mode==="local" && !localData().tasks.length))mode="demo";
+if(demoPreference==="on" || (demoPreference===null && !feed && mode==="local" && !localData().tasks.length))mode="demo";
 const initialData=m=>m==="demo"?demoData():m==="local"?localData():empty();
+if(native){mode=personalMode="local";document.documentElement.classList.add("native")}
+let calendarState={status:"loading",at:0};
 let data=initialData(mode),version=0,busy=false,writing=false,refreshed={},errors={},modal="",clientId=localStorage.getItem("desk-client")||"",googleReady=false,weatherAt=0,displayDay=day();
 function changeMode(m){version++;mode=m;busy=false;
   localStorage.setItem("desk-show-demo",m==="demo"?"on":"off");
@@ -53,7 +60,7 @@ function renderWeek(now) {
   container.dataset.today=today;
 }
 $("addFirstTask").onclick=()=>addTask();
-function render(){const now=Date.now();$("clock").textContent=clock(now);$("date").textContent=new Date(now).toLocaleDateString("ja-JP",{month:"long",day:"numeric",weekday:"short",timeZone:"Asia/Tokyo"});$("sampleMode").textContent=mode==="demo"?"自分のデスクへ":"サンプルを見る";$("sampleMode").disabled=writing||busy;$("source").textContent=mode==="demo"?"サンプル案件":mode==="local"?"この端末のタスク":"Google · "+(busy?"更新中":!G.signedIn()?(clientId?"要接続":"未接続"):Object.keys(errors).length?"一部未更新":refreshed.tasks?"最終更新 "+clock(refreshed.tasks):"接続中");$("connect").textContent=G.signedIn()?"連携設定":"Google連携";$("sync").hidden=mode!=="google";$("sync").disabled=busy||writing;$("add").disabled=writing||busy;
+function render(){const now=Date.now();$("clock").textContent=clock(now);$("date").textContent=new Date(now).toLocaleDateString("ja-JP",{month:"long",day:"numeric",weekday:"short",timeZone:"Asia/Tokyo"});$("sampleMode").textContent=mode==="demo"?"自分のデスクへ":"サンプルを見る";$("sampleMode").disabled=writing||busy;$("source").textContent=mode==="demo"?"サンプル案件":mode==="local"&&feed?({ok:"Googleカレンダー · 最終更新 "+clock(calendarState.at),unlinked:"Googleカレンダー未接続",loading:"予定を読み込み中",failed:"予定を更新できませんでした"+(calendarState.at?"（"+clock(calendarState.at)+"時点）":"")}[calendarState.status]):mode==="local"?"この端末のタスク":"Google · "+(busy?"更新中":!G.signedIn()?(clientId?"要接続":"未接続"):Object.keys(errors).length?"一部未更新":refreshed.tasks?"最終更新 "+clock(refreshed.tasks):"接続中");$("connect").textContent=G.signedIn()||feed?"連携設定":"予定をつなぐ";$("sync").hidden=mode!=="google";$("sync").disabled=busy||writing;$("add").disabled=writing||busy;
  const e=nextEvent(data.events,now),trip=e?travel(e):null,depart=e&&trip!==null?e.start-(trip+15)*60000:null,minutes=e?Math.max(0,Math.floor(((depart??e.start)-now)/60000)):null,tip=e&&day(e.start)===day(now)?suggestion(data.tasks,minutes??0,now):null;
  const upcoming=nextEvent(data.events.filter(x=>x.start>now),now);
  const departure=upcoming && travel(upcoming)!==null ? upcoming.start-(travel(upcoming)+15)*60000 : null;
@@ -66,7 +73,7 @@ function render(){const now=Date.now();$("clock").textContent=clock(now);$("date
  $("weekDates").hidden=Boolean(e);
  $("addFirstTask").hidden=dueTasks(data.tasks,now).length>0 || (mode==="google"&&!refreshed.tasks);
  updateDial(e,depart,now);
- $("event").innerHTML=e?'<div class="event-name"><time>'+eventRow(e,now)+'</time><span class="event-title">'+esc(e.title)+'</span></div><div class="meta">'+esc(e.location||"場所の指定なし")+'</div><div class="event-foot"><span class="accent">'+(e.start<=now?"進行中":depart!==null?clock(depart)+" 出発"+(depart<=now?" · 出発時刻を過ぎました":""):"開始 "+clock(e.start))+'</span>'+safeLink(e.meet,"会議に参加")+(e.start>now?'<button class="smallbtn" data-travel="'+data.events.indexOf(e)+'">移動設定</button>':"")+'</div>'+(tip?'<div class="tip">今できること · '+esc(tip.title)+"（"+estimate(tip)+"分）</div>":""):'<p class="empty">'+(mode==="google"&&!refreshed.calendar?"Google連携後に予定を表示します。":mode==="local"?"Google連携で次の予定を表示できます。":"今日・明日の時間指定の予定はありません。")+"</p>";
+ $("event").innerHTML=e?'<div class="event-name"><time>'+eventRow(e,now)+'</time><span class="event-title">'+esc(e.title)+'</span></div><div class="meta">'+esc(e.location||"場所の指定なし")+'</div><div class="event-foot"><span class="accent">'+(e.start<=now?"進行中":depart!==null?clock(depart)+" 出発"+(depart<=now?" · 出発時刻を過ぎました":""):"開始 "+clock(e.start))+'</span>'+safeLink(e.meet,"会議に参加")+(e.start>now?'<button class="smallbtn" data-travel="'+data.events.indexOf(e)+'">移動設定</button>':"")+'</div>'+(tip?'<div class="tip">今できること · '+esc(tip.title)+"（"+estimate(tip)+"分）</div>":""):'<p class="empty">'+(mode==="google"&&!refreshed.calendar?"Google連携後に予定を表示します。":mode==="local"&&feed&&calendarState.status!=="ok"?({loading:"予定を読み込み中です。",failed:"予定を更新できませんでした。通信を確認してください。"}[calendarState.status]||"Googleカレンダーをつなぐと予定を表示します。"):mode==="local"&&!feed?"「予定をつなぐ」で次の予定を表示できます。":"今日・明日の時間指定の予定はありません。")+"</p>";
  $("tasks").innerHTML=taskRows(dueTasks(data.tasks,now).slice(0,3));graph(now);allocation(now);
  const current=data.events.filter(x=>x.start<midnight(now)+DAY&&x.end>midnight(now));$("timeline").innerHTML=current.length?current.map(x=>'<button class="moment" data-event="'+data.events.indexOf(x)+'" aria-current="'+(x===e)+'"><time>'+eventRow(x,now)+'</time><span class="moment-title">'+esc(x.title)+"</span></button>").join(""):'<span class="meta">予定がありません</span>';
  if(mode==="google"){if(!refreshed.tasks){$("trendMetric").textContent="";$("trend").innerHTML='<p class="empty">タスクの取得後に表示します。</p>'}if(!refreshed.calendar){$("allocation").innerHTML='<p class="empty">予定の取得後に表示します。</p>';$("timeline").innerHTML='<span class="meta">予定を未取得</span>'}}
@@ -89,6 +96,9 @@ async function settings(){
   const needsSetup=!clientId;
   const link=(path,label)=>'<a data-cloud="'+path+'" href="https://console.cloud.google.com/'+path+'" rel="noopener" target="_blank">'+label+' ↗</a>';
   openModal("Google連携",`
+    <p class="setup-intro"><b>予定を自動で表示</b></p>
+    ${feed?'<p>専用URLで接続中です。開くだけで予定を更新します。</p><button id="feedOff" class="secondary">この端末の接続を解除</button>':'<label class="field">専用URL<input id="feedUrl" type="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec"></label><button id="feedOn" class="primaryaction">この端末で予定を表示</button>'}
+    <details><summary>Googleタスクも使う（約1時間ごとに再接続）</summary>
     <p class="setup-intro">普段使っているGoogleアカウントの予定を表示し、同じアカウントのタスクを追加・完了できます。</p>
     <details id="setup" ${needsSetup?"open":""}><summary>初回のGoogle Cloud設定</summary>
     <ol class="setup-steps">
@@ -101,7 +111,23 @@ async function settings(){
     </ol></details>
     <label class="field">ウェブ用 OAuth クライアントID<input id="cid" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="…apps.googleusercontent.com"></label>
     <button class="primaryaction" id="startGoogle">Googleアカウントを接続</button>
-    <details><summary>端末に保存したタスク</summary><button class="secondary" id="local">この端末のタスクを開く</button></details>`);
+    <details><summary>端末に保存したタスク</summary><button class="secondary" id="local">この端末のタスクを開く</button></details></details>`);
+  if($("feedOn"))$("feedOn").onclick=async()=>{
+    const url=$("feedUrl").value.trim(),button=$("feedOn");
+    if(!feedPattern.test(url)){modalMsg("専用URLをそのまま貼り付けてください。/exec で終わるURLです。");return}
+    button.disabled=true;modalMsg("予定を確認しています。");
+    try{
+      const events=await readFeed(url);
+      localStorage.setItem("desk-feed",url);localStorage.setItem("desk-feed-events",JSON.stringify(events));
+      feed=url;calendarState={status:"ok",at:Date.now()};changeMode("local");closeModal();
+      stateMsg("つながりました · 今日と明日の予定 "+events.length+"件");
+    }catch{modalMsg("予定を読み込めませんでした。URLと通信を確認してください。")}
+    finally{button.disabled=false}
+  };
+  if($("feedOff"))$("feedOff").onclick=()=>{
+    localStorage.removeItem("desk-feed");localStorage.removeItem("desk-feed-events");
+    feed="";changeMode("local");closeModal();stateMsg("この端末の接続を解除しました。");
+  };
   const dialogBody=$("body"), status=$("modalStatus"), projectInput=$("projectId"), button=$("startGoogle");
   const isCurrent=()=>modal==="Google連携"&&dialogBody.contains(button);
   $("origin").textContent=location.origin;
@@ -153,10 +179,52 @@ document.addEventListener("click",ev=>{const focusButton=ev.target.closest("[dat
 $("sampleMode").onclick=()=>{
   if(writing||busy)return;
   changeMode(mode==="demo"?personalMode:"demo");stateMsg("");
-  if(mode==="google"&&G.signedIn())sync();
+  if(mode==="google"&&G.signedIn())sync();else readEvents();
 };
 $("connect").onclick=settings;$("sync").onclick=sync;$("allTasks").onclick=showTasks;$("add").onclick=addTask;$("docs").onclick=()=>docs();$("voice").onclick=()=>{openModal("ボイスメモ","");memoPanel($("body"),$("modalStatus")).catch(()=>modalMsg("この端末の録音データを読み込めませんでした。"))};
-async function weather(){try{const res=await fetch("https://www.jma.go.jp/bosai/forecast/data/forecast/280000.json",{signal:AbortSignal.timeout(10000)});if(!res.ok)throw Error();const report=(await res.json())[0],s=report.timeSeries[0],idx=s.timeDefines.findIndex(v=>day(v)===day()),area=s.areas.find(a=>a.area.code==="280010");if(idx<0||!area?.weathers?.[idx])return;const desc=area.weathers[idx].replace(/\s+/g,"");$("weather").textContent="兵庫南部　"+(desc.startsWith("晴")?"晴れ":desc.startsWith("くも")?"くもり":desc.startsWith("雨")?"雨":desc.slice(0,5));$("weather").title="気象庁予報 · "+desc;weatherAt=Date.now()}catch{$("weather").textContent="兵庫南部の天気 ↗";$("weather").title="気象庁で予報を確認"}}
-function tick(){if(day()!==displayDay){displayDay=day();if(mode==="demo")data=demoData();else if(G.signedIn())sync()}render()}
-render();if(new URLSearchParams(location.search).get("setup")==="google")settings();weather();setInterval(()=>{if(!document.hidden)tick()},30000);setInterval(()=>{if(!document.hidden&&G.signedIn())sync();if(!document.hidden&&Date.now()-weatherAt>3600000)weather()},300000);document.addEventListener("visibilitychange",()=>{if(!document.hidden){tick();if(G.signedIn()&&Date.now()-(refreshed.tasks||0)>60000)sync()}})
+const place="下目黒";
+async function weather(){
+  const el=$("weather");
+  try{
+    if(native){
+      const res=await fetch("./api/weather",{cache:"no-store"});if(!res.ok)throw Error();
+      const w=await res.json(),extra=document.createElement("small");
+      extra.textContent=w.temp+"℃"+(w.rain?"　このあと雨":"");
+      el.replaceChildren(place+"　"+w.telop,extra);el.title="Yahoo!天気（目黒区）";weatherAt=Date.now();return;
+    }
+    const res=await fetch("https://www.jma.go.jp/bosai/forecast/data/forecast/130000.json",{signal:AbortSignal.timeout(10000)});if(!res.ok)throw Error();
+    const s=(await res.json())[0].timeSeries[0],idx=s.timeDefines.findIndex(v=>day(v)===day()),area=s.areas.find(a=>a.area.code==="130010");
+    if(idx<0||!area?.weathers?.[idx])throw Error();
+    const desc=area.weathers[idx].replace(/\s+/g,"");
+    el.textContent=place+"　"+(desc.startsWith("晴")?"晴れ":desc.startsWith("くも")?"くもり":desc.startsWith("雨")?"雨":desc.slice(0,5));
+    el.title="気象庁予報（東京地方） · "+desc+" · 押すとYahoo!天気を開きます";weatherAt=Date.now();
+  }catch{el.textContent=place+"の天気 ↗";el.title="Yahoo!天気で確認"}
+}
+async function readFeed(url){
+  const res=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout(30000)});if(!res.ok)throw Error();
+  const r=await res.json();
+  if(r.status==="unlinked"){const e=Error();e.unlinked=true;throw e}
+  if(r.status!=="ok"||!Array.isArray(r.events))throw Error();
+  return r.events;
+}
+let feedBusy=false,feedTried=0;
+async function readEvents(){
+  if(!feed||mode!=="local"||feedBusy)return;
+  feedBusy=true;feedTried=Date.now();const from=feed;
+  try{
+    const events=await readFeed(from);
+    if(from===feed){
+      calendarState={status:"ok",at:Date.now()};localStorage.setItem("desk-feed-events",JSON.stringify(events));
+      if(mode==="local")data.events=events;
+    }
+  }catch(e){
+    if(from===feed){
+      calendarState={status:e.unlinked?"unlinked":"failed",at:calendarState.at};
+      if(e.unlinked){localStorage.removeItem("desk-feed-events");if(mode==="local")data.events=[]}
+    }
+  }finally{feedBusy=false}
+  render();
+}
+function tick(){if(day()!==displayDay){displayDay=day();if(mode==="demo")data=demoData();else if(G.signedIn())sync();else readEvents()}render()}
+render();if(new URLSearchParams(location.search).get("setup")==="google")settings();weather();readEvents();setInterval(()=>{if(!document.hidden)readEvents()},300000);setInterval(()=>{if(!document.hidden)tick()},30000);setInterval(()=>{if(!document.hidden&&G.signedIn())sync();if(!document.hidden&&Date.now()-weatherAt>3600000)weather()},300000);document.addEventListener("visibilitychange",()=>{if(!document.hidden){tick();if(Date.now()-feedTried>60000)readEvents();if(G.signedIn()&&Date.now()-(refreshed.tasks||0)>60000)sync()}})
 

@@ -348,3 +348,18 @@ main > .music-card { border-radius: 15px; }
     [data-hide-graph="yes"] .timeline #timeline { grid-template-columns: 1fr; }
   }
 }
+
+/* Obsidian */
+.note-bar .note-mark { flex: none; width: 42px; height: 42px; margin-left: 6px; padding: 7px; border-radius: 12px; border: 1px solid #a99be055; background: #6f5bb333; color: #c9bdf5; }
+.note-mark svg { display: block; width: 100%; height: 100%; fill: #8f7be044; stroke: currentColor; stroke-width: 1.3; stroke-linejoin: round; }
+#noteLatest { display: block; width: 100%; padding: 2px 0; border: 0; background: transparent; color: #c0c8ca; font-size: .76rem; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-action { flex: none; min-height: 36px; padding: 6px 11px; border: 1px solid #ffffff3d; border-radius: 18px; background: transparent; color: #e6eae9; font-size: .8rem; }
+.note-main { background: #eff0ec; color: #252724; }
+[data-privacy="on"] :is(#noteLatest, .note-action) { display: none !important; }
+@media (max-width: 420px) { .note-bar { gap: 6px; } .note-bar .note-mark { width: 36px; height: 36px; margin-left: 2px; } .note-action { padding-inline: 9px; font-size: .75rem; } }
+#weather small { opacity: .75; margin-left: .35em; font-size: .8em; }
+.progress-link { color: inherit; }
+/* Mac wallpaper */
+.native :is(#connect, #sampleMode) { display: none; }
+/* 壁紙は隠れている間アニメーションが止まるため、登場演出を使わない */
+.native :is(*, *::before, *::after) { animation: none !important; }

@@ -1,7 +1,7 @@
 const rows=document.querySelector("#progressRows");
 const status=document.querySelector("#progressStatus");
 const reload=document.querySelector("#progressReload");
-const labels={in_progress:"進行中",waiting:"確認待ち",done:"完了"};
+const labels={in_progress:"進行中",waiting:"確認待ち",done:"完了",working:"作業中",replied:"返答ずみ"};
 const fmt=new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
 let loading=false, signature="";
 function node(tag,text,className){
@@ -29,11 +29,12 @@ async function refresh(){
     if(!response.ok)throw Error();
     const data=await response.json();
     if(data.mode==="static"){
-      rows.replaceChildren();status.textContent="進捗の共有はSitesサーバーを接続すると利用できます。";return;
+      rows.replaceChildren();status.textContent="作業の進捗はMacの壁紙版に表示されます。";
+      const link=document.createElement("a");link.href="https://claude.ai/";link.target="_blank";link.rel="noopener";link.className="progress-link";link.textContent="Claudeを開く";status.append("　",link);return;
     }
     const {items}=data,updated=JSON.stringify(items);
     if(updated!==signature){draw(items);signature=updated}
-    status.textContent=items.length?"":"ChatGPTで仕事デスクを選び、「この案件の進捗を記録して」と伝えると、ここに表示されます。";
+    status.textContent=items.length?"":"直近7日間にClaudeで進めた作業はありません。";
   }catch{status.textContent=signature?"更新できませんでした。前回取得した内容を表示しています。":"進捗を取得できません。ログイン状態を確認して再度更新してください。"}
   finally{loading=false;reload.disabled=false}
 }
