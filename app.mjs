@@ -172,6 +172,17 @@ async function settings(){
   $("local").onclick=()=>{changeMode("local");stateMsg("");closeModal()};
 }
 function addTask(){if(mode==="google"&&(!G.signedIn()||!data.lists.length)){settings();return}openModal("タスク追加",'<form id="form"><label class="field">タスク名<input required maxlength="300" id="title" placeholder="例：パンフの修正確認"></label><label class="field">リスト<select id="list">'+data.lists.map(l=>'<option value="'+esc(l.id)+'">'+esc(l.title)+'</option>').join("")+'</select></label><label class="field">期限<input type="date" id="due"></label><label class="field">見込み時間（分）<input id="duration" type="number" min="1" max="999" step="1" placeholder="15"></label><button class="primaryaction" type="submit">追加する</button></form>');$("due").value=day();$("form").onsubmit=async ev=>{ev.preventDefault();if(writing)return;const title=$("title").value.trim(),due=$("due").value,minutes=$("duration").value,list=$("list").value;if(!title){modalMsg("タスク名を入力してください。");return}const notes=minutes?"目安："+minutes+"分":"";writing=true;const submit=ev.target.querySelector("button");submit.disabled=true;try{if(mode==="google")await G.insertTask(list,{title,notes,...(due?{due:due+"T00:00:00.000Z"}:{})});else{const updated=[...data.tasks,{id:crypto.randomUUID(),title,notes,due,list}];if(mode==="demo")saveDemoTasks(updated);else localStorage.setItem("desk-tasks",JSON.stringify(updated));data.tasks=updated}writing=false;closeModal();if(mode==="google")await sync();else render();if(!Object.keys(errors).length)stateMsg("タスクを追加しました。")}catch(e){modalMsg(e.message+" 反映状態を確認してから再度操作してください。")}finally{writing=false;submit.disabled=false}}}
+export function deskContext(){
+  const at=ms=>day(ms)+" "+clock(ms);
+  return {now:at(Date.now()),weather:$("weather").textContent,weatherTomorrow,calendar:calendarState.status,
+    events:data.events.map(e=>({title:e.title,start:e.allDay?day(e.start)+" 終日":at(e.start),end:e.allDay?"":at(e.end),location:e.location})),
+    tasks:data.tasks.filter(t=>!t.completed).map(t=>({title:t.title,due:t.due,minutes:estimate(t)||null})),
+    done:data.tasks.filter(t=>t.completed&&Date.now()-new Date(t.completed)<7*DAY).map(t=>t.title)};
+}
+export function addSuggestedTask({title,minutes,due}){
+  const updated=[...data.tasks,{id:crypto.randomUUID(),title,notes:minutes?"目安："+minutes+"分":"",due,list:"local"}];
+  localStorage.setItem("desk-tasks",JSON.stringify(updated));data.tasks=updated;render();
+}
 async function complete(t){if(!t||writing||busy||t.completed)return;writing=true;render();try{if(mode==="google")await G.finishTask(t);else{const updated=data.tasks.map(x=>x===t?{...x,completed:new Date().toISOString()}:x);if(mode==="demo")saveDemoTasks(updated);else localStorage.setItem("desk-tasks",JSON.stringify(updated));data.tasks=updated}writing=false;if(mode==="google")await sync();else render();if(!Object.keys(errors).length)stateMsg("完了しました。")}catch(e){stateMsg(e.message);modalMsg(e.message)}finally{writing=false;render()}}
 function docs(e=nextEvent(data.events,Date.now())){openModal("会議資料",e?'<h3>'+esc(e.title)+'</h3><p class="note">'+eventRow(e,Date.now())+"　"+esc(e.location)+'</p><div class="data-list">'+(e.attachments?.map(a=>'<p>'+safeLink(a.url,a.title)+'</p>').join("")||"この予定に添付資料はありません。")+'</div><div class="inline-links">'+safeLink(e.meet,"会議に参加")+safeLink(e.url,"Googleカレンダーで開く")+'</div>':'<p>資料を表示する予定がありません。</p>')}
 function travelForm(e){if(!e)return;openModal("移動時間",'<p>'+esc(e.title)+'</p><p class="note">到着は予定の15分前として、出発時刻を計算します。地図の経路検索は行いません。</p><form id="tripForm"><label class="field">見込み移動時間（分）<input required id="trip" type="number" min="0" max="720" step="1"></label><button class="primaryaction">保存</button><button type="button" id="noTrip" class="secondary">移動なし</button></form>');$("trip").value=travel(e)??"";$("tripForm").onsubmit=ev=>{ev.preventDefault();localStorage.setItem(travelKey(e),String(Number($("trip").value)));closeModal();render()};$("noTrip").onclick=()=>{localStorage.setItem(travelKey(e),"off");closeModal();render()}}
@@ -182,14 +193,14 @@ $("sampleMode").onclick=()=>{
   if(mode==="google"&&G.signedIn())sync();else readEvents();
 };
 $("connect").onclick=settings;$("sync").onclick=sync;$("allTasks").onclick=showTasks;$("add").onclick=addTask;$("docs").onclick=()=>docs();$("voice").onclick=()=>{openModal("ボイスメモ","");memoPanel($("body"),$("modalStatus")).catch(()=>modalMsg("この端末の録音データを読み込めませんでした。"))};
-const place="下目黒";
+const place="下目黒";let weatherTomorrow="";
 async function weather(){
   const el=$("weather");
   try{
     if(native){
       const res=await fetch("./api/weather",{cache:"no-store"});if(!res.ok)throw Error();
       const w=await res.json(),extra=document.createElement("small");
-      extra.textContent=w.temp+"℃"+(w.rain?"　このあと雨":"");
+      weatherTomorrow=w.tomorrow||"";extra.textContent=w.temp+"℃"+(w.rain?"　このあと雨":"");
       el.replaceChildren(place+"　"+w.telop,extra);el.title="Yahoo!天気（目黒区）";weatherAt=Date.now();return;
     }
     const res=await fetch("https://www.jma.go.jp/bosai/forecast/data/forecast/130000.json",{signal:AbortSignal.timeout(10000)});if(!res.ok)throw Error();
